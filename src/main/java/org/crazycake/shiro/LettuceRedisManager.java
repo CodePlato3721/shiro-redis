@@ -4,19 +4,15 @@ import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.codec.ByteArrayCodec;
-import io.lettuce.core.support.ConnectionPoolSupport;
-import org.apache.commons.pool2.impl.GenericObjectPool;
-import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.crazycake.shiro.common.AbstractLettuceRedisManager;
-import org.crazycake.shiro.exception.PoolException;
 
 /**
- * Singleton lettuce redis
+ * Standalone lettuce redis manager without connection pool.
  *
  * @author Teamo
  * @since 2022/05/18
  */
-public class LettuceRedisManager extends AbstractLettuceRedisManager {
+public class LettuceRedisManager extends AbstractLettuceRedisManager<StatefulRedisConnection<byte[], byte[]>> {
 
     /**
      * Redis server host.
@@ -28,22 +24,44 @@ public class LettuceRedisManager extends AbstractLettuceRedisManager {
      */
     private int port = RedisURI.DEFAULT_REDIS_PORT;
 
-    /**
-     * GenericObjectPool.
-     */
-    private volatile GenericObjectPool<StatefulRedisConnection<byte[], byte[]>> genericObjectPool;
+    private volatile RedisClient redisClient;
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
+    private volatile StatefulRedisConnection<byte[], byte[]> connection;
+
+    private final Object initLock = new Object();
+
+    private volatile boolean closed = false;
+
     private void initialize() {
-        if (genericObjectPool == null) {
-            synchronized (LettuceRedisManager.class) {
-                if (genericObjectPool == null) {
-                    RedisClient redisClient = RedisClient.create(createRedisURI());
-                    redisClient.setOptions(getClientOptions());
-                    GenericObjectPoolConfig genericObjectPoolConfig = getGenericObjectPoolConfig();
-                    genericObjectPool = ConnectionPoolSupport.createGenericObjectPool(() -> redisClient.connect(new ByteArrayCodec()), genericObjectPoolConfig);
-                }
+        if (connection != null) {
+            return;
+        }
+
+        synchronized (initLock) {
+            if (connection != null) {
+                return;
             }
+
+            validateConfiguration();
+
+            RedisClient client = RedisClient.create(createRedisURI());
+            client.setOptions(getClientOptions());
+
+            StatefulRedisConnection<byte[], byte[]> redisConnection = client.connect(new ByteArrayCodec());
+
+            this.redisClient = client;
+            this.connection = redisConnection;
+        }
+    }
+
+    private void validateConfiguration() {
+        validateBaseConfiguration();
+
+        if (host == null || host.trim().isEmpty()) {
+            throw new IllegalArgumentException("host must not be blank");
+        }
+        if (port <= 0 || port > 65535) {
+            throw new IllegalArgumentException("port must be between 1 and 65535");
         }
     }
 
@@ -53,22 +71,47 @@ public class LettuceRedisManager extends AbstractLettuceRedisManager {
                 .withPort(getPort())
                 .withDatabase(getDatabase())
                 .withTimeout(getTimeout());
+
         String password = getPassword();
-        if (password != null) {
+        if (password != null && !password.isEmpty()) {
             builder.withPassword(password.toCharArray());
         }
         return builder.build();
     }
 
     @Override
-    protected StatefulRedisConnection<byte[], byte[]> getStatefulConnection() {
-        if (genericObjectPool == null) {
+    protected StatefulRedisConnection<byte[], byte[]> getConnection() {
+        if (closed) {
+            throw new IllegalStateException("LettuceRedisManager is already closed");
+        }
+        if (connection == null) {
             initialize();
         }
-        try {
-            return genericObjectPool.borrowObject();
-        } catch (Exception e) {
-            throw new PoolException("Could not get a resource from the pool", e);
+        return connection;
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+
+        StatefulRedisConnection<byte[], byte[]> conn = this.connection;
+        RedisClient client = this.redisClient;
+
+        this.connection = null;
+        this.redisClient = null;
+
+        if (conn != null) {
+            try {
+                conn.close();
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (client != null) {
+            try {
+                client.shutdown();
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -86,5 +129,13 @@ public class LettuceRedisManager extends AbstractLettuceRedisManager {
 
     public void setPort(int port) {
         this.port = port;
+    }
+
+    public RedisClient getRedisClient() {
+        return redisClient;
+    }
+
+    public StatefulRedisConnection<byte[], byte[]> getStatefulConnection() {
+        return connection;
     }
 }
