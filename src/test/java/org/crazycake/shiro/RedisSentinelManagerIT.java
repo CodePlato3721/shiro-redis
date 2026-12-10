@@ -123,10 +123,12 @@ public class RedisSentinelManagerIT {
         sentinel.sync().failover(MASTER_NAME);
         waitUntil(() -> !masterAddress().equals(oldMaster), "sentinel to promote the replica");
 
+        // Failover is asynchronous: until Lettuce gets the switch-master event, writes may still go to the
+        // old master and be lost when it's demoted. So keep writing until a write lands on the new master.
         waitUntil(() -> {
             try {
                 redisManager.set("after".getBytes(), "v".getBytes(), -1);
-                return true;
+                return "v".equals(onMaster(master -> master.get("after")));
             } catch (RuntimeException e) {
                 return false;
             }
@@ -134,7 +136,6 @@ public class RedisSentinelManagerIT {
 
         assertThat(masterAddress(), is(not(oldMaster)));
         assertThat(new String(redisManager.get("before".getBytes())), is("v"));
-        assertThat(onMaster(master -> master.get("after")), is("v"));
     }
 
     private static InetSocketAddress masterAddress() {
