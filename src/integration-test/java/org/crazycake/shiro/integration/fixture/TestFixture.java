@@ -1,7 +1,6 @@
 package org.crazycake.shiro.integration.fixture;
 
-import com.github.javafaker.Faker;
-import org.apache.commons.lang3.math.NumberUtils;
+import net.datafaker.Faker;
 import org.apache.shiro.session.Session;
 import org.apache.shiro.subject.PrincipalCollection;
 import org.apache.shiro.subject.SimplePrincipalCollection;
@@ -13,7 +12,9 @@ import org.crazycake.shiro.integration.fixture.model.FakeAuth;
 import org.crazycake.shiro.integration.fixture.model.FakeSession;
 import org.crazycake.shiro.integration.fixture.model.UserInfo;
 import org.crazycake.shiro.serializer.RedisSerializer;
-import redis.clients.jedis.Jedis;
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.api.StatefulRedisConnection;
+import io.lettuce.core.codec.ByteArrayCodec;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -42,9 +43,12 @@ public class TestFixture {
 
 
     public static void blastRedis() {
-        Jedis jedis = doGetRedisInstance();
-        jedis.flushAll();
-        jedis.close();
+        RedisClient client = doGetRedisClient();
+        try (StatefulRedisConnection<String, String> connection = client.connect()) {
+            connection.sync().flushall();
+        } finally {
+            client.shutdown();
+        }
     }
 
     //                                /$$$$$$   /$$$$$$          /$$       /$$
@@ -64,7 +68,7 @@ public class TestFixture {
         RedisSessionDAO redisSessionDAO = new RedisSessionDAO();
         redisSessionDAO.setRedisManager(redisManager);
         redisSessionDAO.setKeyPrefix(prefix);
-        redisSessionDAO.setExpire(NumberUtils.toInt(properties.getProperty("redisSessionDAO.expire")));
+        redisSessionDAO.setExpire(Integer.parseInt(properties.getProperty("redisSessionDAO.expire")));
         return redisSessionDAO;
     }
 
@@ -81,14 +85,14 @@ public class TestFixture {
     public static UserInfo scaffoldUser() {
         UserInfo user = new UserInfo();
         user.setId(faker.number().randomDigitNotZero());
-        user.setUsername(faker.name().username());
+        user.setUsername(faker.credentials().username());
         user.setAge(faker.number().numberBetween(18, 60));
         user.setRole(faker.number().randomDigitNotZero());
         return user;
     }
 
     public static FakeSession scaffoldSession() {
-        return new FakeSession(faker.number().randomDigitNotZero(), faker.name().username());
+        return new FakeSession(faker.number().randomDigitNotZero(), faker.credentials().username());
     }
 
     public static FakeSession scaffoldEmptySession() {
@@ -96,7 +100,7 @@ public class TestFixture {
     }
 
     public static String scaffoldUsername() {
-        return faker.name().username();
+        return faker.credentials().username();
     }
 
     public static PrincipalCollection scaffoldAuthKey(UserInfo user) {
@@ -150,8 +154,8 @@ public class TestFixture {
         session.setName(name);
     }
 
-    private static Jedis doGetRedisInstance() {
-        return new Jedis(properties.getProperty("redisManager.host").split(":")[0]);
+    private static RedisClient doGetRedisClient() {
+        return RedisClient.create("redis://" + properties.getProperty("redisManager.host"));
     }
 
     //                                                      /$$
@@ -164,8 +168,12 @@ public class TestFixture {
     //   \_______/|_______/|_______/  \_______/|__/         \___/
 
     public static void assertRedisEmpty() {
-        Jedis jedis = doGetRedisInstance();
-        assertThat("Redis should be empty",jedis.dbSize(), is(0L));
+        RedisClient client = doGetRedisClient();
+        try (StatefulRedisConnection<String, String> connection = client.connect()) {
+            assertThat("Redis should be empty", connection.sync().dbsize(), is(0L));
+        } finally {
+            client.shutdown();
+        }
     }
 
     public static void assertKeysEquals(Set actualKeys, Set expectKeys) {
@@ -243,14 +251,15 @@ public class TestFixture {
     }
 
     public static Long getRedisTTL(String key, RedisSerializer keySerializer) {
-        Jedis jedis = doGetRedisInstance();
+        RedisClient client = doGetRedisClient();
         Long ttl = 0L;
-        try {
-            ttl = jedis.ttl(keySerializer.serialize(key));
+        try (StatefulRedisConnection<byte[], byte[]> connection = client.connect(ByteArrayCodec.INSTANCE)) {
+            ttl = connection.sync().ttl(keySerializer.serialize(key));
         } catch (SerializationException e) {
             e.printStackTrace();
+        } finally {
+            client.shutdown();
         }
-        jedis.close();
         return ttl;
     }
 

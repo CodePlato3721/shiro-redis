@@ -1,66 +1,108 @@
 package org.crazycake.shiro;
 
-import redis.clients.jedis.*;
+import io.lettuce.core.KeyScanCursor;
+import io.lettuce.core.RedisURI;
+import io.lettuce.core.ScanArgs;
+import io.lettuce.core.SetArgs;
+import io.lettuce.core.cluster.ClusterClientOptions;
+import io.lettuce.core.cluster.RedisClusterClient;
+import io.lettuce.core.cluster.api.StatefulRedisClusterConnection;
+import io.lettuce.core.cluster.api.sync.RedisAdvancedClusterCommands;
+import io.lettuce.core.cluster.api.sync.RedisClusterCommands;
+import io.lettuce.core.cluster.models.partitions.RedisClusterNode;
+import io.lettuce.core.codec.ByteArrayCodec;
+import org.crazycake.shiro.common.HostParser;
 
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
-import java.util.Iterator;
-import java.util.Map;
+import java.util.List;
 import java.util.Set;
 
-public class RedisClusterManager implements IRedisManager {
+/**
+ * Redis cluster manager.
+ */
+public class RedisClusterManager implements IRedisManager, AutoCloseable {
 
     private static final int DEFAULT_COUNT = 100;
     private static final int DEFAULT_MAX_ATTEMPTS = 3;
+    private static final int DEFAULT_TIMEOUT = 2000;
     private static final String DEFAULT_HOST = "127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002";
     private String host = DEFAULT_HOST;
 
-    // timeout for jedis try to connect to redis server, not expire time! In milliseconds
-    private int timeout = Protocol.DEFAULT_TIMEOUT;
+    // timeout for connecting to redis server, not expire time! In milliseconds
+    private int timeout = DEFAULT_TIMEOUT;
 
-    // timeout for jedis try to read data from redis server
-    private int soTimeout = Protocol.DEFAULT_TIMEOUT;
+    // timeout for waiting a command's response from redis server. In milliseconds
+    private int soTimeout = DEFAULT_TIMEOUT;
 
     private String password;
 
-    private int database = Protocol.DEFAULT_DATABASE;
-
     private int count = DEFAULT_COUNT;
 
+    // max number of MOVED/ASK redirects to follow
     private int maxAttempts = DEFAULT_MAX_ATTEMPTS;
 
     /**
-     * JedisPoolConfig used to initialize JedisPool.
+     * Advanced Lettuce options. Its connect timeout and max redirects are overridden by timeout and maxAttempts.
      */
-    private JedisPoolConfig jedisPoolConfig = new JedisPoolConfig();
+    private ClusterClientOptions clusterClientOptions = ClusterClientOptions.create();
 
-    private volatile JedisCluster jedisCluster = null;
+    private volatile RedisClusterClient redisClusterClient;
 
-    private void init() {
-        if (jedisCluster == null) {
-            synchronized (RedisClusterManager.class) {
-                if (jedisCluster == null) {
-                    jedisCluster = new JedisCluster(getHostAndPortSet(), timeout, soTimeout, maxAttempts, password, getJedisPoolConfig());
+    private volatile StatefulRedisClusterConnection<byte[], byte[]> connection;
+
+    private volatile boolean closed = false;
+
+    private final Object initLock = new Object();
+
+    protected StatefulRedisClusterConnection<byte[], byte[]> getConnection() {
+        if (closed) {
+            throw new IllegalStateException("RedisClusterManager is already closed");
+        }
+        if (connection == null) {
+            synchronized (initLock) {
+                if (connection == null) {
+                    if (count <= 0) {
+                        throw new IllegalArgumentException("count must be greater than 0");
+                    }
+                    RedisClusterClient client = RedisClusterClient.create(createRedisURIs());
+                    client.setOptions(buildClusterClientOptions());
+                    try {
+                        connection = client.connect(ByteArrayCodec.INSTANCE);
+                    } catch (RuntimeException e) {
+                        client.shutdown();
+                        throw e;
+                    }
+                    redisClusterClient = client;
                 }
             }
         }
+        return connection;
     }
 
-    private Set<HostAndPort> getHostAndPortSet() {
-        String[] hostAndPortArr = host.split(",");
-        Set<HostAndPort> hostAndPorts = new HashSet<HostAndPort>();
-        for (String hostAndPortStr : hostAndPortArr) {
-            String[] hostAndPort = hostAndPortStr.split(":");
-            hostAndPorts.add(new HostAndPort(hostAndPort[0], Integer.parseInt(hostAndPort[1])));
-        }
-        return hostAndPorts;
+    protected RedisAdvancedClusterCommands<byte[], byte[]> syncCommands() {
+        return getConnection().sync();
     }
 
-
-    protected JedisCluster getJedisCluster() {
-        if (jedisCluster == null) {
-            init();
+    List<RedisURI> createRedisURIs() {
+        List<RedisURI> uris = new ArrayList<>();
+        for (RedisURI.Builder builder : HostParser.parse(host)) {
+            builder.withTimeout(Duration.ofMillis(soTimeout));
+            if (password != null && !password.isEmpty()) {
+                builder.withPassword(password.toCharArray());
+            }
+            uris.add(builder.build());
         }
-        return jedisCluster;
+        return uris;
+    }
+
+    ClusterClientOptions buildClusterClientOptions() {
+        return clusterClientOptions.mutate()
+                .maxRedirects(maxAttempts)
+                .socketOptions(clusterClientOptions.getSocketOptions().mutate().connectTimeout(Duration.ofMillis(timeout)).build())
+                .build();
     }
 
     @Override
@@ -68,7 +110,7 @@ public class RedisClusterManager implements IRedisManager {
         if (key == null) {
             return null;
         }
-        return getJedisCluster().get(key);
+        return syncCommands().get(key);
     }
 
     @Override
@@ -76,9 +118,10 @@ public class RedisClusterManager implements IRedisManager {
         if (key == null) {
             return null;
         }
-        getJedisCluster().set(key, value);
-        if (expireTime >= 0) {
-            getJedisCluster().expire(key, expireTime);
+        if (expireTime > 0) {
+            syncCommands().set(key, value, SetArgs.Builder.ex(expireTime));
+        } else {
+            syncCommands().set(key, value);
         }
         return value;
     }
@@ -88,82 +131,52 @@ public class RedisClusterManager implements IRedisManager {
         if (key == null) {
             return;
         }
-        getJedisCluster().del(key);
+        syncCommands().del(key);
     }
 
     @Override
     public Long dbSize(byte[] pattern) {
-        long dbSize = 0L;
-        Map<String, JedisPool> clusterNodes = getJedisCluster().getClusterNodes();
-        Iterator<Map.Entry<String, JedisPool>> nodeIt = clusterNodes.entrySet().iterator();
-        while (nodeIt.hasNext()) {
-            Map.Entry<String, JedisPool> node = nodeIt.next();
-            long nodeDbSize = getDbSizeFromClusterNode(node.getValue(), pattern);
-            if (nodeDbSize == 0L) {
+        return (long) keys(pattern).size();
+    }
+
+    /**
+     * SCAN every master node of the cluster.
+     */
+    @Override
+    public Set<byte[]> keys(byte[] pattern) {
+        if (pattern == null) {
+            return Collections.emptySet();
+        }
+        Set<byte[]> keys = new HashSet<>();
+        ScanArgs scanArgs = ScanArgs.Builder.matches(pattern).limit(count);
+        for (RedisClusterNode node : getConnection().getPartitions()) {
+            if (!node.is(RedisClusterNode.NodeFlag.UPSTREAM)) {
                 continue;
             }
-            dbSize += nodeDbSize;
+            RedisClusterCommands<byte[], byte[]> nodeCommands = syncCommands().getConnection(node.getNodeId());
+            KeyScanCursor<byte[]> cursor = nodeCommands.scan(scanArgs);
+            keys.addAll(cursor.getKeys());
+            while (!cursor.isFinished()) {
+                cursor = nodeCommands.scan(cursor, scanArgs);
+                keys.addAll(cursor.getKeys());
+            }
         }
-        return dbSize;
+        return keys;
     }
 
     @Override
-    public Set<byte[]> keys(byte[] pattern) {
-        Set<byte[]> keys = new HashSet<byte[]>();
-        Map<String, JedisPool> clusterNodes = getJedisCluster().getClusterNodes();
-        Iterator<Map.Entry<String, JedisPool>> nodeIt = clusterNodes.entrySet().iterator();
-        while (nodeIt.hasNext()) {
-            Map.Entry<String, JedisPool> node = nodeIt.next();
-            Set<byte[]> nodeKeys = getKeysFromClusterNode(node.getValue(), pattern);
-            if (nodeKeys.size() == 0) {
-                continue;
+    public void close() {
+        synchronized (initLock) {
+            closed = true;
+            if (connection != null) {
+                connection.close();
+                connection = null;
             }
-            keys.addAll(nodeKeys);
+            if (redisClusterClient != null) {
+                redisClusterClient.shutdown();
+                redisClusterClient = null;
+            }
         }
-
-        return keys;
-    }
-
-    private Set<byte[]> getKeysFromClusterNode(JedisPool jedisPool, byte[] pattern) {
-        Set<byte[]> keys = new HashSet<byte[]>();
-        Jedis jedis = jedisPool.getResource();
-
-        try {
-            ScanParams params = new ScanParams();
-            params.count(count);
-            params.match(pattern);
-            byte[] cursor = ScanParams.SCAN_POINTER_START_BINARY;
-            ScanResult<byte[]> scanResult;
-            do {
-                scanResult = jedis.scan(cursor, params);
-                keys.addAll(scanResult.getResult());
-                cursor = scanResult.getCursorAsBytes();
-            } while (scanResult.getCursor().compareTo(ScanParams.SCAN_POINTER_START) > 0);
-        } finally {
-            jedis.close();
-        }
-        return keys;
-    }
-
-    private long getDbSizeFromClusterNode(JedisPool jedisPool, byte[] pattern) {
-        long dbSize = 0L;
-        Jedis jedis = jedisPool.getResource();
-
-        try {
-            ScanParams params = new ScanParams();
-            params.count(count);
-            params.match(pattern);
-            byte[] cursor = ScanParams.SCAN_POINTER_START_BINARY;
-            ScanResult<byte[]> scanResult;
-            do {
-                scanResult = jedis.scan(cursor, params);
-                dbSize++;
-                cursor = scanResult.getCursorAsBytes();
-            } while (scanResult.getCursor().compareTo(ScanParams.SCAN_POINTER_START) > 0);
-        } finally {
-            jedis.close();
-        }
-        return dbSize;
     }
 
     public int getMaxAttempts() {
@@ -206,12 +219,23 @@ public class RedisClusterManager implements IRedisManager {
         this.password = password;
     }
 
+    /**
+     * Redis cluster only has database 0, so this option is ignored.
+     * @return 0
+     * @deprecated kept so that existing configurations still load
+     */
+    @Deprecated
     public int getDatabase() {
-        return database;
+        return 0;
     }
 
+    /**
+     * Ignored, Redis cluster only has database 0.
+     * @param database ignored
+     * @deprecated kept so that existing configurations still load
+     */
+    @Deprecated
     public void setDatabase(int database) {
-        this.database = database;
     }
 
     public int getCount() {
@@ -222,15 +246,15 @@ public class RedisClusterManager implements IRedisManager {
         this.count = count;
     }
 
-    public void setJedisCluster(JedisCluster jedisCluster) {
-        this.jedisCluster = jedisCluster;
+    public ClusterClientOptions getClusterClientOptions() {
+        return clusterClientOptions;
     }
 
-    public JedisPoolConfig getJedisPoolConfig() {
-        return jedisPoolConfig;
+    public void setClusterClientOptions(ClusterClientOptions clusterClientOptions) {
+        this.clusterClientOptions = clusterClientOptions;
     }
 
-    public void setJedisPoolConfig(JedisPoolConfig jedisPoolConfig) {
-        this.jedisPoolConfig = jedisPoolConfig;
+    public RedisClusterClient getRedisClusterClient() {
+        return redisClusterClient;
     }
 }
