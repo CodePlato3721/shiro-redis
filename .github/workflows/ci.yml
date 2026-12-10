@@ -17,8 +17,22 @@ jobs:
           cache: maven
       - run: mvn -B clean install
 
-  sentinel:
+  integration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: redis:7.4-alpine
+            cli: redis
+          - image: redis:8-alpine
+            cli: redis
+          - image: valkey/valkey:9-alpine
+            cli: valkey
+    name: integration (${{ matrix.image }})
+    env:
+      IMAGE: ${{ matrix.image }}
+      CLI: ${{ matrix.cli }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -26,9 +40,15 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: maven
-      # Host network so that the master address reported by sentinel (127.0.0.1) is reachable from the tests
-      - name: Start master, replica and sentinel
+      # Host network so that addresses reported by sentinel and cluster (127.0.0.1) are reachable from the tests
+      - name: Start standalone, sentinel and cluster deployments
         run: |
+          run() { docker run -d --name "$1" --network host "$IMAGE" "${@:2}"; }
+
+          # standalone
+          run standalone ${CLI}-server --port 6381
+
+          # sentinel: master, replica, sentinel
           mkdir -p sentinel
           cat > sentinel/sentinel.conf <<EOF
           port 26379
@@ -38,24 +58,32 @@ jobs:
           EOF
           # sentinel rewrites its config file
           chmod -R 777 sentinel
-          docker run -d --name redis-master --network host redis:8-alpine redis-server --port 6379
-          docker run -d --name redis-replica --network host redis:8-alpine redis-server --port 6380 --replicaof 127.0.0.1 6379
-          docker run -d --name redis-sentinel --network host -v "$PWD/sentinel:/conf" redis:8-alpine redis-sentinel /conf/sentinel.conf
-      - name: Wait for sentinel to discover the replica
+          run master ${CLI}-server --port 6379
+          run replica ${CLI}-server --port 6380 --replicaof 127.0.0.1 6379
+          docker run -d --name sentinel --network host -v "$PWD/sentinel:/conf" "$IMAGE" ${CLI}-sentinel /conf/sentinel.conf
+
+          # cluster: 3 masters
+          for port in 7000 7001 7002; do
+            run "cluster-$port" ${CLI}-server --port $port --cluster-enabled yes --cluster-config-file "nodes-$port.conf"
+          done
+          sleep 1
+          docker exec cluster-7000 ${CLI}-cli --cluster create 127.0.0.1:7000 127.0.0.1:7001 127.0.0.1:7002 --cluster-replicas 0 --cluster-yes
+      - name: Wait for deployments to be ready
         run: |
           for i in $(seq 1 30); do
-            if docker exec redis-replica redis-cli -p 6380 info replication | grep -q master_link_status:up \
-              && docker exec redis-sentinel redis-cli -p 26379 sentinel replicas mymaster | grep -q 6380; then
+            if docker exec replica ${CLI}-cli -p 6380 info replication | grep -q master_link_status:up \
+              && docker exec sentinel ${CLI}-cli -p 26379 sentinel replicas mymaster | grep -q 6380 \
+              && docker exec cluster-7000 ${CLI}-cli -p 7000 cluster info | grep -q cluster_state:ok; then
               exit 0
             fi
             sleep 1
           done
-          docker logs redis-sentinel
           exit 1
-      - run: mvn -B test -Dtest=RedisSentinelManagerIT -Dsentinel.host=127.0.0.1:26379
+      - run: >-
+          mvn -B verify -DskipUTs
+          -Dredis.host=127.0.0.1:6381
+          -Dsentinel.host=127.0.0.1:26379
+          -Dcluster.host=127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
       - name: Redis logs
         if: failure()
-        run: |
-          docker logs redis-master
-          docker logs redis-replica
-          docker logs redis-sentinel
+        run: for c in standalone master replica sentinel cluster-7000 cluster-7001 cluster-7002; do echo "== $c"; docker logs $c; done
