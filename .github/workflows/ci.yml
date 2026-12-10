@@ -27,12 +27,16 @@ jobs:
             cli: redis
           - image: redis:8-alpine
             cli: redis
+            # Since 8.12 a cluster node refuses to start with an unauthenticated cluster bus unless told it's trusted.
+            # Fine here: the nodes only talk to each other on the runner.
+            cluster-args: --cluster-bus-port-protected-mode no
           - image: valkey/valkey:9-alpine
             cli: valkey
     name: integration (${{ matrix.image }})
     env:
       IMAGE: ${{ matrix.image }}
       CLI: ${{ matrix.cli }}
+      CLUSTER_ARGS: ${{ matrix.cluster-args }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -64,7 +68,7 @@ jobs:
 
           # cluster: 3 masters
           for port in 7000 7001 7002; do
-            run "cluster-$port" ${CLI}-server --port $port --cluster-enabled yes --cluster-config-file "nodes-$port.conf"
+            run "cluster-$port" ${CLI}-server --port $port --cluster-enabled yes --cluster-config-file "nodes-$port.conf" $CLUSTER_ARGS
           done
           # wait until every node accepts connections, startup time varies between images
           for port in 7000 7001 7002; do
