@@ -66,7 +66,13 @@ jobs:
           for port in 7000 7001 7002; do
             run "cluster-$port" ${CLI}-server --port $port --cluster-enabled yes --cluster-config-file "nodes-$port.conf"
           done
-          sleep 1
+          # wait until every node accepts connections, startup time varies between images
+          for port in 7000 7001 7002; do
+            for i in $(seq 1 30); do
+              docker exec "cluster-$port" ${CLI}-cli -p $port ping 2>/dev/null | grep -q PONG && break
+              sleep 1
+            done
+          done
           docker exec cluster-7000 ${CLI}-cli --cluster create 127.0.0.1:7000 127.0.0.1:7001 127.0.0.1:7002 --cluster-replicas 0 --cluster-yes
       - name: Wait for deployments to be ready
         run: |
