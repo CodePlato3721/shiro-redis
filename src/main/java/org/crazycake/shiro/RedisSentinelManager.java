@@ -1,15 +1,20 @@
 package org.crazycake.shiro;
 
-import org.crazycake.shiro.common.WorkAloneRedisManager;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.JedisSentinelPool;
-import redis.clients.jedis.Protocol;
+import io.lettuce.core.ReadFrom;
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisURI;
+import io.lettuce.core.codec.ByteArrayCodec;
+import io.lettuce.core.masterreplica.MasterReplica;
+import io.lettuce.core.masterreplica.StatefulRedisMasterReplicaConnection;
+import org.crazycake.shiro.common.AbstractLettuceRedisManager;
+import org.crazycake.shiro.common.HostParser;
 
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
+import java.time.Duration;
 
-public class RedisSentinelManager extends WorkAloneRedisManager implements IRedisManager {
+/**
+ * Redis sentinel manager. Reads and writes go to the master by default.
+ */
+public class RedisSentinelManager extends AbstractLettuceRedisManager<StatefulRedisMasterReplicaConnection<byte[], byte[]>> {
 
 	private static final String DEFAULT_HOST = "127.0.0.1:26379,127.0.0.1:26380,127.0.0.1:26381";
 	private String host = DEFAULT_HOST;
@@ -17,37 +22,47 @@ public class RedisSentinelManager extends WorkAloneRedisManager implements IRedi
 	private static final String DEFAULT_MASTER_NAME = "mymaster";
 	private String masterName = DEFAULT_MASTER_NAME;
 
-	// timeout for jedis try to connect to redis server, not expire time! In milliseconds
-	private int timeout = Protocol.DEFAULT_TIMEOUT;
+	// timeout for waiting a command's response from redis server. In milliseconds
+	private int soTimeout = DEFAULT_TIMEOUT;
 
-	// timeout for jedis try to read data from redis server
-	private int soTimeout = Protocol.DEFAULT_TIMEOUT;
+	private String sentinelPassword;
 
-	private String password;
-
-	private int database = Protocol.DEFAULT_DATABASE;
-
-	private volatile JedisSentinelPool jedisPool;
+	/**
+	 * Reading from replicas may return a stale session right after it's written, so read from master by default.
+	 */
+	private ReadFrom readFrom = ReadFrom.UPSTREAM;
 
 	@Override
-	protected Jedis getJedis() {
-		if (jedisPool == null) {
-			init();
-		}
-		return jedisPool.getResource();
+	protected StatefulRedisMasterReplicaConnection<byte[], byte[]> connect(RedisClient client) {
+		StatefulRedisMasterReplicaConnection<byte[], byte[]> connection =
+				MasterReplica.connect(client, ByteArrayCodec.INSTANCE, createRedisURI());
+		connection.setReadFrom(readFrom);
+		return connection;
 	}
 
-	private void init() {
-		if (jedisPool == null) {
-			synchronized (RedisSentinelManager.class) {
-				if (jedisPool == null) {
-					String[] sentinelHosts = host.split(",\\s*");
-					Set<String> sentinels = new HashSet<String>();
-					Collections.addAll(sentinels, sentinelHosts);
-					jedisPool = new JedisSentinelPool(masterName, sentinels, getJedisPoolConfig(), timeout, soTimeout, password, database);
-				}
-			}
+	RedisURI createRedisURI() {
+		if (masterName == null || masterName.trim().isEmpty()) {
+			throw new IllegalArgumentException("masterName must not be blank");
 		}
+		RedisURI.Builder builder = RedisURI.builder();
+		for (RedisURI.Builder sentinel : HostParser.parse(host)) {
+			if (sentinelPassword != null && !sentinelPassword.isEmpty()) {
+				sentinel.withPassword(sentinelPassword.toCharArray());
+			}
+			builder.withSentinel(sentinel.build());
+		}
+		if (getPassword() != null && !getPassword().isEmpty()) {
+			builder.withPassword(getPassword().toCharArray());
+		}
+		return builder.withSentinelMasterId(masterName)
+				.withDatabase(getDatabase())
+				.withTimeout(Duration.ofMillis(getCommandTimeout()))
+				.build();
+	}
+
+	@Override
+	protected int getCommandTimeout() {
+		return soTimeout;
 	}
 
 	public String getHost() {
@@ -56,30 +71,6 @@ public class RedisSentinelManager extends WorkAloneRedisManager implements IRedi
 
 	public void setHost(String host) {
 		this.host = host;
-	}
-
-	public int getTimeout() {
-		return timeout;
-	}
-
-	public void setTimeout(int timeout) {
-		this.timeout = timeout;
-	}
-
-	public String getPassword() {
-		return password;
-	}
-
-	public void setPassword(String password) {
-		this.password = password;
-	}
-
-	public int getDatabase() {
-		return database;
-	}
-
-	public void setDatabase(int database) {
-		this.database = database;
 	}
 
 	public String getMasterName() {
@@ -98,11 +89,19 @@ public class RedisSentinelManager extends WorkAloneRedisManager implements IRedi
 		this.soTimeout = soTimeout;
 	}
 
-	public JedisSentinelPool getJedisPool() {
-		return jedisPool;
+	public String getSentinelPassword() {
+		return sentinelPassword;
 	}
 
-	public void setJedisPool(JedisSentinelPool jedisPool) {
-		this.jedisPool = jedisPool;
+	public void setSentinelPassword(String sentinelPassword) {
+		this.sentinelPassword = sentinelPassword;
+	}
+
+	public ReadFrom getReadFrom() {
+		return readFrom;
+	}
+
+	public void setReadFrom(ReadFrom readFrom) {
+		this.readFrom = readFrom;
 	}
 }

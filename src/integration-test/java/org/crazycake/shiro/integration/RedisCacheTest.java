@@ -1,7 +1,6 @@
 package org.crazycake.shiro.integration;
 
-import com.github.javafaker.Faker;
-import org.apache.commons.lang3.math.NumberUtils;
+import net.datafaker.Faker;
 import org.apache.shiro.subject.PrincipalCollection;
 import org.apache.shiro.subject.SimplePrincipalCollection;
 import org.crazycake.shiro.RedisCache;
@@ -28,6 +27,7 @@ import static org.crazycake.shiro.integration.fixture.TestFixture.*;
  * output value (java)
  */
 public class RedisCacheTest {
+    private static final Faker FAKER = new Faker();
 
     private RedisCache<PrincipalCollection, FakeAuth> redisCache;
     private RedisCache<PrincipalCollection, FakeAuth> redisCacheWithPrincipalIdFieldName;
@@ -50,14 +50,14 @@ public class RedisCacheTest {
     private void scaffold() {
         RedisManager redisManager = scaffoldStandaloneRedisManager();
         prefix = scaffoldPrefix();
-        redisCache = scaffoldRedisCache(redisManager, new StringSerializer(), new ObjectSerializer(), prefix, NumberUtils.toInt(properties.getProperty("cacheManager.expire")), RedisCacheManager.DEFAULT_PRINCIPAL_ID_FIELD_NAME);
-        redisCacheWithPrincipalIdFieldName = scaffoldRedisCache(redisManager, new StringSerializer(), new ObjectSerializer(), prefix, NumberUtils.toInt(properties.getProperty("cacheManager.expire")), properties.getProperty("cacheManager.principalIdFieldName"));
-        redisCacheWithEmptyPrincipalIdFieldName = scaffoldRedisCache(redisManager, new StringSerializer(), new ObjectSerializer(), prefix, NumberUtils.toInt(properties.getProperty("cacheManager.expire")), "");
-        redisCacheWithStrings = scaffoldRedisCache(redisManager, new StringSerializer(), new ObjectSerializer(), prefix, NumberUtils.toInt(properties.getProperty("cacheManager.expire")), properties.getProperty("cacheManager.principalIdFieldName"));
+        redisCache = scaffoldRedisCache(redisManager, new StringSerializer(), new ObjectSerializer(), prefix, Integer.parseInt(properties.getProperty("cacheManager.expire")), RedisCacheManager.DEFAULT_PRINCIPAL_ID_FIELD_NAME);
+        redisCacheWithPrincipalIdFieldName = scaffoldRedisCache(redisManager, new StringSerializer(), new ObjectSerializer(), prefix, Integer.parseInt(properties.getProperty("cacheManager.expire")), properties.getProperty("cacheManager.principalIdFieldName"));
+        redisCacheWithEmptyPrincipalIdFieldName = scaffoldRedisCache(redisManager, new StringSerializer(), new ObjectSerializer(), prefix, Integer.parseInt(properties.getProperty("cacheManager.expire")), "");
+        redisCacheWithStrings = scaffoldRedisCache(redisManager, new StringSerializer(), new ObjectSerializer(), prefix, Integer.parseInt(properties.getProperty("cacheManager.expire")), properties.getProperty("cacheManager.principalIdFieldName"));
         user1 = scaffoldAuthKey(scaffoldUser());
         user2 = scaffoldAuthKey(scaffoldUser());
         user3 = scaffoldAuthKey(scaffoldUser());
-        user4 = new SimplePrincipalCollection(Faker.instance().gameOfThrones().character(), Faker.instance().gameOfThrones().city());
+        user4 = new SimplePrincipalCollection(FAKER.gameOfThrones().character(), FAKER.gameOfThrones().city());
         users1_2_3 = scaffoldKeys(user1, user2, user3);
     }
 

@@ -30,6 +30,9 @@
 <module name="Checker">
     <module name="Translation"/>
     <module name="FileLength"/>
+    <module name="LineLength">
+        <property name="max" value="180"/>
+    </module>
     <module name="TreeWalker">
         <module name="ConstantName"/>
         <module name="LocalFinalVariableName"/>
@@ -41,9 +44,6 @@
         <module name="StaticVariableName"/>
         <module name="TypeName"/>
         <module name="RedundantImport"/>
-        <module name="LineLength">
-            <property name="max" value="180"/>
-        </module>
         <module name="MethodLength"/>
         <module name="ParameterNumber"/>
         <module name="EmptyForIteratorPad"/>
