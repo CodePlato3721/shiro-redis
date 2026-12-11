@@ -1,119 +1,169 @@
 package org.crazycake.shiro;
 
+import io.lettuce.core.api.sync.RedisCommands;
+import org.apache.shiro.authz.AuthorizationInfo;
+import org.apache.shiro.authz.SimpleAuthorizationInfo;
+import org.apache.shiro.cache.Cache;
 import org.apache.shiro.subject.PrincipalCollection;
-import org.crazycake.shiro.exception.SerializationException;
-import org.crazycake.shiro.serializer.ObjectSerializer;
-import org.crazycake.shiro.serializer.StringSerializer;
+import org.apache.shiro.subject.SimplePrincipalCollection;
+import org.crazycake.shiro.exception.CacheManagerPrincipalIdNotAssignedException;
+import org.crazycake.shiro.exception.PrincipalIdNullException;
+import org.crazycake.shiro.exception.PrincipalInstanceException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.Collection;
-import java.util.Iterator;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.CoreMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.hamcrest.Matchers.both;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 
+/**
+ * RedisCacheManager is what realms use to cache authorization info, keyed by the user's principals.
+ */
 public class RedisCacheTest {
-    private IRedisManager redisManager;
-    private StringSerializer keySerializer = new StringSerializer();
-    private ObjectSerializer valueSerializer = new ObjectSerializer();
+
+    private final RedisCommands<String, String> redis = InMemoryRedis.commands();
+    private final List<RedisManager> redisManagers = new ArrayList<>();
 
     @BeforeEach
     public void setUp() {
-        redisManager = mock(IRedisManager.class);
+        redis.flushall();
     }
 
-    private RedisCache mountRedisCache() {
-        return new RedisCache(redisManager, new StringSerializer(), new ObjectSerializer(), "employee:", 1, RedisCacheManager.DEFAULT_PRINCIPAL_ID_FIELD_NAME);
-    }
-
-    @Test
-    public void testInitialize() {
-        Assertions.assertThrows(IllegalArgumentException.class, () -> new RedisCache<String, String>(null, null, null, "abc:", 1, RedisCacheManager.DEFAULT_PRINCIPAL_ID_FIELD_NAME));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> new RedisCache<String, String>(new RedisManager(), null, null, "abc:", 1, RedisCacheManager.DEFAULT_PRINCIPAL_ID_FIELD_NAME));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> new RedisCache<String, String>(new RedisManager(), new StringSerializer(), null, "abc:", 1, RedisCacheManager.DEFAULT_PRINCIPAL_ID_FIELD_NAME));
+    @AfterEach
+    public void tearDown() {
+        redisManagers.forEach(RedisManager::close);
     }
 
     @Test
-    public void testPut() throws SerializationException {
-        RedisCache rc = mountRedisCache();
-        Object value = rc.put("foo", "bar");
-        assertThat(value, is("bar"));
-        verify(redisManager).set(keySerializer.serialize("employee:foo"), valueSerializer.serialize("bar"), 1);
+    public void authorizationInfoCachedOnOneInstanceIsReadableOnAnother() {
+        Cache<PrincipalCollection, AuthorizationInfo> instanceA = newCacheManager().getCache("authorizationCache");
+        Cache<PrincipalCollection, AuthorizationInfo> instanceB = newCacheManager().getCache("authorizationCache");
+        PrincipalCollection alice = principals(new User(42L, "alice"));
 
-        PrincipalCollection principal = new EmployeePrincipal(3);
-        rc.put(principal, "account information");
+        instanceA.put(alice, authorizationInfo("admin"));
 
-        verify(redisManager).set(keySerializer.serialize("employee:3"), valueSerializer.serialize("account information"), 1);
-    }
-}
-
-class Employee {
-    private int id;
-
-    public Employee(int id) {
-        this.id = id;
+        assertThat(instanceB.get(alice).getRoles(), is(Set.of("admin")));
     }
 
-    public int getId() {
-        return this.id;
-    }
-}
+    @Test
+    public void redisKeyIsCacheNamePlusPrincipalId() {
+        RedisCacheManager cacheManager = newCacheManager();
+        Cache<Object, AuthorizationInfo> cache = cacheManager.getCache("authorizationCache");
 
-class EmployeePrincipal implements PrincipalCollection {
+        cache.put(principals(new User(42L, "alice")), authorizationInfo("admin"));
+        cache.put(principals("bob"), authorizationInfo("admin"));
+        cache.put("plainKey", authorizationInfo("admin"));
 
-    private Employee primaryPrincipal;
-
-    public EmployeePrincipal(int id) {
-        this.primaryPrincipal = new Employee(id);
-    }
-
-    @Override
-    public Employee getPrimaryPrincipal() {
-        return this.primaryPrincipal;
+        assertThat(redis.dbsize(), is(3L));
+        assertThat(redis.exists("shiro:cache:authorizationCache:42", "shiro:cache:authorizationCache:bob",
+                "shiro:cache:authorizationCache:plainKey"), is(3L));
     }
 
-    @Override
-    public <T> T oneByType(Class<T> aClass) {
-        return null;
+    @Test
+    public void principalIdFieldNameSelectsTheIdGetter() {
+        RedisCacheManager cacheManager = newCacheManager();
+        cacheManager.setPrincipalIdFieldName("username");
+        Cache<PrincipalCollection, AuthorizationInfo> cache = cacheManager.getCache("authorizationCache");
+
+        cache.put(principals(new User(42L, "alice")), authorizationInfo("admin"));
+
+        assertThat(redis.exists("shiro:cache:authorizationCache:alice"), is(1L));
     }
 
-    @Override
-    public <T> Collection<T> byType(Class<T> aClass) {
-        return null;
+    @Test
+    public void misconfiguredPrincipalIdIsReportedClearly() {
+        RedisCacheManager cacheManager = newCacheManager();
+        Cache<PrincipalCollection, AuthorizationInfo> cache = cacheManager.getCache("authorizationCache");
+        AuthorizationInfo info = authorizationInfo("admin");
+
+        Assertions.assertThrows(PrincipalInstanceException.class, () -> cache.put(principals(new Object()), info));
+        Assertions.assertThrows(PrincipalIdNullException.class, () -> cache.put(principals(new User(null, "alice")), info));
+
+        cacheManager.setPrincipalIdFieldName("");
+        Cache<PrincipalCollection, AuthorizationInfo> noIdField = cacheManager.getCache("noIdField");
+        Assertions.assertThrows(CacheManagerPrincipalIdNotAssignedException.class,
+                () -> noIdField.put(principals(new User(42L, "alice")), info));
     }
 
-    @Override
-    public List asList() {
-        return null;
+    @Test
+    public void entriesExpireAfterConfiguredTime() {
+        RedisCacheManager cacheManager = newCacheManager();
+        cacheManager.setExpire(300);
+        Cache<String, AuthorizationInfo> cache = cacheManager.getCache("authorizationCache");
+
+        cache.put("alice", authorizationInfo("admin"));
+
+        assertThat(redis.ttl("shiro:cache:authorizationCache:alice"), is(both(greaterThan(200L)).and(lessThanOrEqualTo(300L))));
     }
 
-    @Override
-    public Set asSet() {
-        return null;
+    @Test
+    public void removeReturnsPreviousValue() {
+        Cache<String, AuthorizationInfo> cache = newCacheManager().getCache("authorizationCache");
+        cache.put("alice", authorizationInfo("admin"));
+
+        assertThat(cache.remove("alice").getRoles(), is(Set.of("admin")));
+        assertThat(cache.get("alice"), is(nullValue()));
+        assertThat(cache.remove("alice"), is(nullValue()));
     }
 
-    @Override
-    public Collection fromRealm(String s) {
-        return null;
+    @Test
+    public void clearAndSizeOnlyAffectTheirOwnCache() {
+        RedisCacheManager cacheManager = newCacheManager();
+        Cache<String, AuthorizationInfo> authorization = cacheManager.getCache("authorizationCache");
+        Cache<String, AuthorizationInfo> authentication = cacheManager.getCache("authenticationCache");
+        authorization.put("alice", authorizationInfo("admin"));
+        authorization.put("bob", authorizationInfo("user"));
+        authentication.put("alice", authorizationInfo("admin"));
+        redis.set("shiro:session:abc", "a session");
+
+        assertThat(authorization.size(), is(2));
+        authorization.clear();
+
+        assertThat(authorization.size(), is(0));
+        assertThat(authentication.size(), is(1));
+        assertThat(redis.exists("shiro:session:abc"), is(1L));
     }
 
-    @Override
-    public Set<String> getRealmNames() {
-        return null;
+    private RedisCacheManager newCacheManager() {
+        RedisManager redisManager = InMemoryRedis.newRedisManager();
+        redisManagers.add(redisManager);
+        RedisCacheManager cacheManager = new RedisCacheManager();
+        cacheManager.setRedisManager(redisManager);
+        return cacheManager;
     }
 
-    @Override
-    public boolean isEmpty() {
-        return false;
+    private static PrincipalCollection principals(Object principal) {
+        return new SimplePrincipalCollection(principal, "realm");
     }
 
-    @Override
-    public Iterator iterator() {
-        return null;
+    private static AuthorizationInfo authorizationInfo(String role) {
+        return new SimpleAuthorizationInfo(Set.of(role));
+    }
+
+    public static class User {
+        private final Long id;
+        private final String username;
+
+        User(Long id, String username) {
+            this.id = id;
+            this.username = username;
+        }
+
+        public Long getId() {
+            return id;
+        }
+
+        public String getUsername() {
+            return username;
+        }
     }
 }

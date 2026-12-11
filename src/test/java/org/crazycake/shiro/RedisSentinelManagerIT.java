@@ -5,16 +5,11 @@ import io.lettuce.core.RedisURI;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 import io.lettuce.core.sentinel.api.StatefulRedisSentinelConnection;
-import org.apache.shiro.session.Session;
-import org.apache.shiro.session.mgt.SimpleSession;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
-import java.io.Serializable;
 import java.net.InetSocketAddress;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -23,24 +18,19 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.both;
-import static org.hamcrest.Matchers.greaterThan;
-import static org.hamcrest.Matchers.lessThanOrEqualTo;
 
 /**
- * Runs RedisSentinelManager against a real sentinel deployment: one master, one replica, one sentinel.
+ * RedisSentinelManager against a real sentinel deployment: one master, one replica, one sentinel.
  * Enabled only when -Dsentinel.host is given, see .github/workflows/ci.yml.
  */
 @EnabledIfSystemProperty(named = "sentinel.host", matches = ".+")
-public class RedisSentinelManagerIT {
+public class RedisSentinelManagerIT extends RedisManagerContract {
 
     private static final String MASTER_NAME = "mymaster";
     private static final long FAILOVER_TIMEOUT_MILLIS = 60_000;
 
     private static RedisClient client;
     private static StatefulRedisSentinelConnection<String, String> sentinel;
-
-    private RedisSentinelManager redisManager;
 
     @BeforeAll
     public static void connectSentinel() {
@@ -55,62 +45,44 @@ public class RedisSentinelManagerIT {
         client.shutdown();
     }
 
-    @BeforeEach
-    public void setUp() {
-        onMaster(master -> master.flushall());
-        redisManager = new RedisSentinelManager();
-        redisManager.setHost(System.getProperty("sentinel.host"));
-        redisManager.setMasterName(MASTER_NAME);
+    @Override
+    protected IRedisManager newRedisManager(int count) {
+        RedisSentinelManager manager = new RedisSentinelManager();
+        manager.setHost(System.getProperty("sentinel.host"));
+        manager.setMasterName(MASTER_NAME);
+        manager.setCount(count);
+        return manager;
     }
 
-    @AfterEach
-    public void tearDown() {
-        redisManager.close();
+    @Override
+    protected void flushAll() {
+        onMaster(RedisCommands::flushall);
     }
 
-    @Test
-    public void readWriteGoesToMaster() {
-        redisManager.set("k".getBytes(), "v".getBytes(), 100);
-        assertThat(new String(redisManager.get("k".getBytes())), is("v"));
-        assertThat(onMaster(master -> master.get("k")), is("v"));
-        assertThat(onMaster(master -> master.ttl("k")), is(both(greaterThan(0L)).and(lessThanOrEqualTo(100L))));
+    @Override
+    protected String getDirectly(String key) {
+        return onMaster(master -> master.get(key));
+    }
 
-        redisManager.setCount(2);
-        for (int i = 0; i < 5; i++) {
-            redisManager.set(("shiro:" + i).getBytes(), "v".getBytes(), -1);
-        }
-        assertThat(redisManager.keys("shiro:*".getBytes()).size(), is(5));
-        assertThat(redisManager.dbSize("shiro:*".getBytes()), is(5L));
-
-        redisManager.del("k".getBytes());
-        assertThat(redisManager.get("k".getBytes()), is(nullValue()));
+    @Override
+    protected long ttl(String key) {
+        return onMaster(master -> master.ttl(key));
     }
 
     @Test
     public void database() {
-        redisManager.setDatabase(1);
-        redisManager.set("k".getBytes(), "v".getBytes(), -1);
-        assertThat(onMaster(master -> master.get("k")), is(nullValue()));
-        assertThat(onMaster(master -> {
-            master.select(1);
-            return master.get("k");
-        }), is("v"));
-    }
-
-    @Test
-    public void sessionDAO() {
-        RedisSessionDAO sessionDAO = new RedisSessionDAO();
-        sessionDAO.setRedisManager(redisManager);
-        SimpleSession session = new SimpleSession();
-        session.setTimeout(60_000);
-        session.setAttribute("user", "alice");
-        Serializable sessionId = sessionDAO.create(session);
-
-        Session read = sessionDAO.readSession(sessionId);
-        assertThat(read.getAttribute("user"), is("alice"));
-        assertThat(sessionDAO.getActiveSessions().size(), is(1));
-        sessionDAO.delete(session);
-        assertThat(sessionDAO.getActiveSessions().size(), is(0));
+        RedisSentinelManager manager = (RedisSentinelManager) newRedisManager(100);
+        manager.setDatabase(1);
+        try {
+            manager.set("k".getBytes(), "v".getBytes(), -1);
+            assertThat(getDirectly("k"), is(nullValue()));
+            assertThat(onMaster(master -> {
+                master.select(1);
+                return master.get("k");
+            }), is("v"));
+        } finally {
+            manager.close();
+        }
     }
 
     @Test
@@ -128,7 +100,7 @@ public class RedisSentinelManagerIT {
         waitUntil(() -> {
             try {
                 redisManager.set("after".getBytes(), "v".getBytes(), -1);
-                return "v".equals(onMaster(master -> master.get("after")));
+                return "v".equals(getDirectly("after"));
             } catch (RuntimeException e) {
                 return false;
             }

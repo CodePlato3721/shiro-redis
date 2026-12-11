@@ -10,18 +10,21 @@ shiro-redis: Redis-backed `CacheManager` and `SessionDAO` for Apache Shiro, publ
 ## Tech Stack
 - Java 17, Maven
 - shiro-core 2.x (provided); Lettuce 7; Caffeine 3 (optional)
-- JUnit 6, Mockito, Hamcrest, Datafaker; jedis-mock as in-memory redis server in unit tests
+- JUnit 6, Hamcrest; jedis-mock as in-memory redis server in unit tests; JaCoCo report in `target/site/jacoco`
 
 ## Commands
 - Build + unit tests: `mvn clean install`
-- Sentinel integration test (needs a running sentinel, see `.github/workflows/ci.yml`): `mvn test -Dtest=RedisSentinelManagerIT -Dsentinel.host=127.0.0.1:26379`
+- Integration tests against real deployments (started in `.github/workflows/ci.yml`); each `*IT` is skipped unless its host is given:
+  `mvn verify -DskipUTs -Dredis.host=127.0.0.1:6381 -Dsentinel.host=127.0.0.1:26379 -Dcluster.host=127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002`
 - Release (Sonatype Central Portal, server id `central`): `mvn deploy -Drelease=true`
 
 ## Conventions
 - Checkstyle (`checkstyle.xml`) runs at `validate` and fails the build on violations.
+- Tests are Chicago style: real collaborators and a real (in-memory) redis, assertions on stored state. Don't mock our own classes.
+- `RedisManagerContract` holds the `IRedisManager` scenarios; each deployment (`RedisManagerTest`, `*IT`) extends it.
 
 ## Boundaries
-- `src/integration-test/` — needs a live Redis; not wired into the Maven build.
+- `src/test/resources/legacy/` — sessions serialized by shiro 1.13; regenerate only with `GenerateLegacyData.java.txt` against shiro 1.x.
 
 ## Domain Doc Map
 | Mentions | Read |

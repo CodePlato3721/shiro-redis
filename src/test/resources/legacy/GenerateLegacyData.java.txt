@@ -1,0 +1,35 @@
+import org.apache.shiro.authz.SimpleAuthorizationInfo;
+import org.apache.shiro.session.mgt.SimpleSession;
+import org.apache.shiro.subject.SimplePrincipalCollection;
+import org.apache.shiro.subject.support.DefaultSubjectContext;
+
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+
+/** Serializes Shiro 1.13 objects the same way shiro-redis 3.x ObjectSerializer did. */
+public class GenerateLegacyData {
+    public static void main(String[] args) throws Exception {
+        SimpleSession session = new SimpleSession("127.0.0.1");
+        session.setId("legacy-session-1");
+        session.setTimeout(1_800_000);
+        session.setAttribute(DefaultSubjectContext.PRINCIPALS_SESSION_KEY, new SimplePrincipalCollection("alice", "legacyRealm"));
+        session.setAttribute(DefaultSubjectContext.AUTHENTICATED_SESSION_KEY, Boolean.TRUE);
+        session.setAttribute("cart", "3 items");
+        write(session, args[0] + "/shiro-1.13-session.bin");
+
+        SimpleAuthorizationInfo info = new SimpleAuthorizationInfo();
+        info.addRole("admin");
+        info.addStringPermission("user:read");
+        write(info, args[0] + "/shiro-1.13-authorization-info.bin");
+    }
+
+    private static void write(Object o, String path) throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        ObjectOutputStream out = new ObjectOutputStream(bytes);
+        out.writeObject(o);
+        out.flush();
+        Files.write(Paths.get(path), bytes.toByteArray());
+    }
+}
