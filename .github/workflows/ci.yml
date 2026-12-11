@@ -94,6 +94,18 @@ jobs:
           -Dredis.host=127.0.0.1:6381
           -Dsentinel.host=127.0.0.1:26379
           -Dcluster.host=127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
+      # Each *IT skips itself when its host isn't given, and a skipped test passes. Make sure they really ran.
+      - name: Fail if any integration test was skipped
+        run: |
+          summary=target/failsafe-reports/failsafe-summary.xml
+          count() { sed -n "s:.*<$1>\([0-9]*\)</$1>.*:\1:p" "$summary"; }
+          completed=$(count completed)
+          skipped=$(count skipped)
+          echo "::notice title=Integration tests (${{ matrix.image }})::completed=$completed skipped=$skipped"
+          if [ "${completed:-0}" -eq 0 ] || [ "$skipped" != "0" ]; then
+            echo "::error title=Integration tests (${{ matrix.image }})::$skipped of $completed integration tests were skipped"
+            exit 1
+          fi
       - name: Redis logs
         if: failure()
         run: for c in standalone master replica sentinel cluster-7000 cluster-7001 cluster-7002; do echo "== $c"; docker logs $c; done
