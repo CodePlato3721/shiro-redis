@@ -4,23 +4,16 @@ import io.lettuce.core.api.sync.RedisCommands;
 import org.apache.shiro.session.Session;
 import org.apache.shiro.session.UnknownSessionException;
 import org.apache.shiro.session.mgt.SimpleSession;
-import org.crazycake.shiro.cache.CacheStrategy;
-import org.crazycake.shiro.cache.CaffeineCacheStrategy;
-import org.crazycake.shiro.cache.MapCacheStrategy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -33,8 +26,6 @@ import static org.hamcrest.Matchers.lessThanOrEqualTo;
  * Two RedisSessionDAOs pointing to the same redis play two application instances sharing sessions.
  */
 public class RedisSessionDAOTest {
-
-    private static final long IN_MEMORY_TIMEOUT_MILLIS = 200;
 
     private final RedisCommands<String, String> redis = InMemoryRedis.commands();
     private final List<RedisManager> redisManagers = new ArrayList<>();
@@ -67,7 +58,6 @@ public class RedisSessionDAOTest {
     public void updateIsVisibleToOtherInstances() {
         RedisSessionDAO instanceA = newSessionDAO();
         RedisSessionDAO instanceB = newSessionDAO();
-        instanceB.setSessionInMemoryEnabled(false);
         SimpleSession session = newSession(60_000);
         Serializable sessionId = instanceA.create(session);
         instanceB.readSession(sessionId);
@@ -145,61 +135,6 @@ public class RedisSessionDAOTest {
         Collection<Session> activeSessions = appA.getActiveSessions();
 
         assertThat(activeSessions.stream().map(Session::getId).collect(Collectors.toList()), containsInAnyOrder(a1, a2));
-    }
-
-    static Stream<Supplier<CacheStrategy>> cacheStrategies() {
-        return Stream.of(MapCacheStrategy::new, CaffeineCacheStrategy::new);
-    }
-
-    /**
-     * Shiro reads the session many times while handling one request, so it's kept in memory for a short while.
-     */
-    @ParameterizedTest
-    @MethodSource("cacheStrategies")
-    public void repeatedReadsAreServedFromMemoryUntilTimeout(Supplier<CacheStrategy> cacheStrategy) throws InterruptedException {
-        RedisSessionDAO sessionDAO = newSessionDAO();
-        sessionDAO.setCacheStrategy(cacheStrategy.get());
-        sessionDAO.setSessionInMemoryTimeout(IN_MEMORY_TIMEOUT_MILLIS);
-        Serializable sessionId = sessionDAO.create(newSession(60_000));
-        sessionDAO.readSession(sessionId);
-
-        redis.del("shiro:session:" + sessionId);
-        assertThat(sessionDAO.readSession(sessionId).getId(), is(sessionId));
-
-        Thread.sleep(IN_MEMORY_TIMEOUT_MILLIS * 2);
-        Assertions.assertThrows(UnknownSessionException.class, () -> sessionDAO.readSession(sessionId));
-    }
-
-    @ParameterizedTest
-    @MethodSource("cacheStrategies")
-    public void sessionInMemoryIsNotSharedBetweenThreads(Supplier<CacheStrategy> cacheStrategy) throws Exception {
-        RedisSessionDAO sessionDAO = newSessionDAO();
-        sessionDAO.setCacheStrategy(cacheStrategy.get());
-        sessionDAO.setSessionInMemoryTimeout(60_000);
-        Serializable sessionId = sessionDAO.create(newSession(60_000));
-        sessionDAO.readSession(sessionId);
-
-        redis.del("shiro:session:" + sessionId);
-
-        Thread otherThread = new Thread(() ->
-                Assertions.assertThrows(UnknownSessionException.class, () -> sessionDAO.readSession(sessionId)));
-        List<Throwable> errors = new ArrayList<>();
-        otherThread.setUncaughtExceptionHandler((t, e) -> errors.add(e));
-        otherThread.start();
-        otherThread.join();
-        assertThat(errors.isEmpty(), is(true));
-    }
-
-    @Test
-    public void readsGoToRedisWhenSessionInMemoryIsDisabled() {
-        RedisSessionDAO sessionDAO = newSessionDAO();
-        sessionDAO.setSessionInMemoryEnabled(false);
-        Serializable sessionId = sessionDAO.create(newSession(60_000));
-        sessionDAO.readSession(sessionId);
-
-        redis.del("shiro:session:" + sessionId);
-
-        Assertions.assertThrows(UnknownSessionException.class, () -> sessionDAO.readSession(sessionId));
     }
 
     private RedisSessionDAO newSessionDAO() {

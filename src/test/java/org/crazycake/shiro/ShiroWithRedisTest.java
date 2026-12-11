@@ -20,6 +20,8 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -47,31 +49,34 @@ public class ShiroWithRedisTest {
         Instance a = new Instance();
         Instance b = new Instance();
 
-        Subject aliceOnA = a.newSubject(null);
-        aliceOnA.login(new UsernamePasswordToken("alice", "secret"));
-        aliceOnA.getSession().setAttribute("cart", "3 items");
-        Serializable sessionId = aliceOnA.getSession().getId();
+        Serializable sessionId = a.request(null, alice -> {
+            alice.login(new UsernamePasswordToken("alice", "secret"));
+            alice.getSession().setAttribute("cart", "3 items");
+            return alice.getSession().getId();
+        });
 
-        Subject aliceOnB = b.newSubject(sessionId);
-        assertThat(aliceOnB.isAuthenticated(), is(true));
-        assertThat(((User) aliceOnB.getPrincipal()).getUsername(), is("alice"));
-        assertThat(aliceOnB.getSession().getAttribute("cart"), is("3 items"));
+        b.request(sessionId, alice -> {
+            assertThat(alice.isAuthenticated(), is(true));
+            assertThat(((User) alice.getPrincipal()).getUsername(), is("alice"));
+            assertThat(alice.getSession().getAttribute("cart"), is("3 items"));
+            return null;
+        });
     }
 
     @Test
     public void authorizationInfoIsLoadedOnceForAllInstances() {
         Instance a = new Instance();
         Instance b = new Instance();
-        Subject aliceOnA = a.newSubject(null);
-        aliceOnA.login(new UsernamePasswordToken("alice", "secret"));
-
-        assertThat(aliceOnA.hasRole("admin"), is(true));
-        assertThat(aliceOnA.isPermitted("user:read"), is(true));
+        Serializable sessionId = a.request(null, alice -> {
+            alice.login(new UsernamePasswordToken("alice", "secret"));
+            assertThat(alice.hasRole("admin"), is(true));
+            assertThat(alice.isPermitted("user:read"), is(true));
+            return alice.getSession().getId();
+        });
         assertThat(a.realm.authorizationLookups, is(1));
         assertThat(redis.exists("shiro:cache:authorizationCache:42"), is(1L));
 
-        Subject aliceOnB = b.newSubject(aliceOnA.getSession().getId());
-        assertThat(aliceOnB.hasRole("admin"), is(true));
+        b.check(sessionId, alice -> assertThat(alice.hasRole("admin"), is(true)));
         assertThat(b.realm.authorizationLookups, is(0));
     }
 
@@ -79,15 +84,40 @@ public class ShiroWithRedisTest {
     public void logoutEndsSessionAndEvictsAuthorizationOnAllInstances() {
         Instance a = new Instance();
         Instance b = new Instance();
-        Subject aliceOnA = a.newSubject(null);
-        aliceOnA.login(new UsernamePasswordToken("alice", "secret"));
-        aliceOnA.hasRole("admin");
-        Serializable sessionId = aliceOnA.getSession().getId();
+        Serializable sessionId = a.request(null, alice -> {
+            alice.login(new UsernamePasswordToken("alice", "secret"));
+            alice.hasRole("admin");
+            return alice.getSession().getId();
+        });
 
-        aliceOnA.logout();
+        a.request(sessionId, alice -> {
+            alice.logout();
+            return null;
+        });
 
-        assertThat(b.newSubject(sessionId).isAuthenticated(), is(false));
+        b.check(sessionId, alice -> assertThat(alice.isAuthenticated(), is(false)));
         assertThat(redis.exists("shiro:session:" + sessionId, "shiro:cache:authorizationCache:42"), is(0L));
+    }
+
+    /**
+     * Another instance logs alice out between two of her requests to this instance, which must see it right away.
+     */
+    @Test
+    public void logoutOnAnotherInstanceTakesEffectOnTheNextRequest() {
+        Instance a = new Instance();
+        Instance b = new Instance();
+        Serializable sessionId = a.request(null, alice -> {
+            alice.login(new UsernamePasswordToken("alice", "secret"));
+            return alice.getSession().getId();
+        });
+        a.check(sessionId, alice -> assertThat(alice.isAuthenticated(), is(true)));
+
+        b.request(sessionId, alice -> {
+            alice.logout();
+            return null;
+        });
+
+        a.check(sessionId, alice -> assertThat(alice.isAuthenticated(), is(false)));
     }
 
     private class Instance {
@@ -110,8 +140,19 @@ public class ShiroWithRedisTest {
             securityManager.setSessionManager(sessionManager);
         }
 
-        Subject newSubject(Serializable sessionId) {
-            return new Subject.Builder(securityManager).sessionId(sessionId).buildSubject();
+        /**
+         * Handles a request like ShiroFilter does: binds the request's Subject to the thread while it runs.
+         */
+        <T> T request(Serializable sessionId, Function<Subject, T> handler) {
+            Subject subject = new Subject.Builder(securityManager).sessionId(sessionId).buildSubject();
+            return subject.execute(() -> handler.apply(subject));
+        }
+
+        void check(Serializable sessionId, Consumer<Subject> handler) {
+            request(sessionId, subject -> {
+                handler.accept(subject);
+                return null;
+            });
         }
     }
 

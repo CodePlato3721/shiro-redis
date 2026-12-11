@@ -124,7 +124,8 @@ redisSessionDAO = org.crazycake.shiro.RedisSessionDAO
 # Use redisManager as cache manager
 redisSessionDAO.redisManager = $redisManager
 
-sessionManager = org.apache.shiro.web.session.mgt.DefaultWebSessionManager
+# RedisWebSessionManager reads the session from Redis once per request, see "RedisWebSessionManager" below
+sessionManager = org.crazycake.shiro.RedisWebSessionManager
 
 sessionManager.sessionDAO = $redisSessionDAO
 
@@ -228,7 +229,7 @@ If you are running Redis in Standalone mode
 <bean id="redisSessionDAO" class="org.crazycake.shiro.RedisSessionDAO">
     <property name="redisManager" ref="redisManager" />
 </bean>
-<bean id="sessionManager" class="org.apache.shiro.web.session.mgt.DefaultWebSessionManager">
+<bean id="sessionManager" class="org.crazycake.shiro.RedisWebSessionManager">
     <property name="sessionDAO" ref="redisSessionDAO" />
 </bean>
 <!-- Redis session DAO [end] -->
@@ -329,10 +330,20 @@ Here are all the available options you can use in `shiro-redis` configuration fi
 | redisManager       |                      | RedisManager which you just configured above (Required) |
 | expire             | `-2`                 | Redis cache key/value expire time. The expire time is in second.<br>Special values:<br>`-1`: no expire<br>`-2`: the same timeout with session<br>Default value: `-2`<br>**Note**: Make sure expire time is longer than session timeout. |
 | keyPrefix          | `shiro:session:`     | Custom your redis key prefix for session management<br>**Note**: Remember to add colon at the end of prefix. |
-| sessionInMemoryTimeout | `1000`           | When we do signin, `doReadSession(sessionId)` will be called by shiro about 10 times. So shiro-redis save Session in ThreadLocal to remit this problem. sessionInMemoryTimeout is expiration of Session in ThreadLocal. <br>Most of time, you don't need to change it. |
-| sessionInMemoryEnabled | `true`           | Whether or not enable temporary save session in ThreadLocal      |
+| sessionInMemoryTimeout |                  | **Deprecated, ignored since 4.0.0.** Use `RedisWebSessionManager` instead, see below |
+| sessionInMemoryEnabled |                  | **Deprecated, ignored since 4.0.0.** Use `RedisWebSessionManager` instead, see below |
 | keySerializer        | `org.crazycake.shiro.serializer.StringSerializer` | The key serializer of cache manager<br>You can change the implement of key serializer or the encoding of StringSerializer.<br>Supported encodings refer to [Supported Encodings](https://docs.oracle.com/javase/8/docs/technotes/guides/intl/encoding.doc.html). Such as `UTF-8`, `UTF-16`, `UTF-32`, `ISO-8859-1`, `GBK`, `Big5`, etc<br>For more detail, check [Serializer](#serializer) |
 | valueSerializer      | `org.crazycake.shiro.serializer.ObjectSerializer` | The value serializer of cache manager<br>You can change the implement of value serializer<br>For more detail, check [Serializer](#serializer) |
+
+### RedisWebSessionManager
+
+Shiro reads the session from the `SessionDAO` every time a `Session` method is called, and building the `Subject` of a request alone does it several times. With `RedisSessionDAO` each of those reads goes to Redis, so a single request can read the same session from Redis more than a dozen times.
+
+`org.crazycake.shiro.RedisWebSessionManager` is a `DefaultWebSessionManager` that keeps the sessions read during a request in that request, so each request reads a session from Redis once. Nothing is kept after the request ends, and writes still go to Redis immediately, so other instances see them right away.
+
+Use it in place of `DefaultWebSessionManager`, as in the examples above. It works with both the `javax` and the `jakarta` flavor of `shiro-web`.
+
+> **Note:** before 4.0.0 `RedisSessionDAO` kept sessions in a `ThreadLocal` for `sessionInMemoryTimeout` milliseconds. That could hand a request a stale session changed by another instance, so it's removed and the two options are ignored.
 
 ### CacheManager
 
@@ -393,7 +404,7 @@ Inject them into your own `SessionManager` and `SessionsSecurityManager`
 ```java
 @Bean
 public SessionManager sessionManager() {
-    DefaultWebSessionManager sessionManager = new DefaultWebSessionManager();
+    RedisWebSessionManager sessionManager = new RedisWebSessionManager();
 
     // inject redisSessionDAO
     sessionManager.setSessionDAO(redisSessionDAO);
@@ -438,8 +449,8 @@ Here are all available options you can use in Spring-boot starter configuration
 | shiro-redis.redis-manager.count                     | `100`                |  Scan count. Shiro-redis use Scan to get keys, so you can define the number of elements returned at every iteration. |
 | shiro-redis.session-dao.expire                     | `-2`                 | Redis cache key/value expire time. The expire time is in second.<br>Special values:<br>`-1`: no expire<br>`-2`: the same timeout with session<br>Default value: `-2`<br>**Note**: Make sure expire time is longer than session timeout. |
 | shiro-redis.session-dao.key-prefix                 | `shiro:session:`     | Custom your redis key prefix for session management<br>**Note**: Remember to add colon at the end of prefix. |
-| shiro-redis.session-dao.session-in-memory-timeout  | `1000`           | When we do signin, `doReadSession(sessionId)` will be called by shiro about 10 times. So shiro-redis save Session in ThreadLocal to remit this problem. sessionInMemoryTimeout is expiration of Session in ThreadLocal. <br>Most of time, you don't need to change it. |
-| shiro-redis.session-dao.session-in-memory-enabled  | `true`           | Whether or not enable temporary save session in ThreadLocal      |
+| shiro-redis.session-dao.session-in-memory-timeout  |                      | **Deprecated, ignored since shiro-redis 4.0.0** |
+| shiro-redis.session-dao.session-in-memory-enabled  |                      | **Deprecated, ignored since shiro-redis 4.0.0** |
 | shiro-redis.cache-manager.principal-id-field-name  | `id`                 | Principal id field name. The field which you can get unique id to identify this principal.<br>For example, if you use UserInfo as Principal class, the id field maybe `id`, `userId`, `email`, etc.<br>Remember to add getter to this id field. For example, `getId()`, `getUserId(`), `getEmail()`, etc.<br>Default value is `id`, that means your principal object must has a method called `getId()` |
 | shiro-redis.cache-manager.expire                   | `1800`               | Redis cache key/value expire time. <br>The expire time is in second. |
 | shiro-redis.cache-manager.key-prefix               | `shiro:cache:`       | Custom your redis key prefix for cache management<br>**Note**: Remember to add colon at the end of prefix. |

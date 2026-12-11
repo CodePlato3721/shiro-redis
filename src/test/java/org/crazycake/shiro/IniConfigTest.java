@@ -31,6 +31,10 @@ public class IniConfigTest {
                 + "redisManager.count = 50\n"
                 + "redisSessionDAO = org.crazycake.shiro.RedisSessionDAO\n"
                 + "redisSessionDAO.redisManager = $redisManager\n"
+                + "redisSessionDAO.sessionInMemoryEnabled = true\n"
+                + "redisSessionDAO.sessionInMemoryTimeout = 1000\n"
+                + "sessionManager = org.crazycake.shiro.RedisWebSessionManager\n"
+                + "sessionManager.sessionDAO = $redisSessionDAO\n"
                 + "cacheManager = org.crazycake.shiro.RedisCacheManager\n"
                 + "cacheManager.redisManager = $redisManager\n");
         RedisManager redisManager = (RedisManager) objects.get("redisManager");
@@ -40,6 +44,7 @@ public class IniConfigTest {
         assertThat(redisManager.getDatabase(), is(2));
         assertThat(redisManager.getCount(), is(50));
         assertThat(((RedisSessionDAO) objects.get("redisSessionDAO")).getRedisManager(), is(redisManager));
+        assertThat(((RedisWebSessionManager) objects.get("sessionManager")).getSessionDAO(), is(objects.get("redisSessionDAO")));
     }
 
     @Test
