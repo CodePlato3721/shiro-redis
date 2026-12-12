@@ -3,8 +3,6 @@ package org.crazycake.shiro;
 import org.apache.shiro.session.Session;
 import org.apache.shiro.session.UnknownSessionException;
 import org.apache.shiro.session.mgt.eis.AbstractSessionDAO;
-import org.crazycake.shiro.cache.CacheStrategy;
-import org.crazycake.shiro.cache.MapCacheStrategy;
 import org.crazycake.shiro.exception.SerializationException;
 import org.crazycake.shiro.serializer.ObjectSerializer;
 import org.crazycake.shiro.serializer.RedisSerializer;
@@ -26,15 +24,6 @@ public class RedisSessionDAO extends AbstractSessionDAO {
 
 	private static final String DEFAULT_SESSION_KEY_PREFIX = "shiro:session:";
 	private String keyPrefix = DEFAULT_SESSION_KEY_PREFIX;
-
-	private static final boolean DEFAULT_SESSION_IN_MEMORY_ENABLED = true;
-	private boolean sessionInMemoryEnabled = DEFAULT_SESSION_IN_MEMORY_ENABLED;
-
-	/**
-	 * The cache strategy implementation (e.g., MapCacheStrategy) for managing in-memory session storage
-	 * initialized with a default timeout of {@link CacheStrategy#DEFAULT_SESSION_IN_MEMORY_TIMEOUT} milliseconds.
-	 */
-	private CacheStrategy cacheStrategy = new MapCacheStrategy();
 
 	/**
 	 * expire time in seconds.
@@ -72,13 +61,7 @@ public class RedisSessionDAO extends AbstractSessionDAO {
 	 */
 	@Override
 	public void update(Session session) throws UnknownSessionException {
-		if (this.sessionInMemoryEnabled) {
-			this.removeExpiredSessionInMemory();
-		}
 		this.saveSession(session);
-		if (this.sessionInMemoryEnabled) {
-			this.setSessionToThreadLocal(session.getId(), session);
-		}
 	}
 
 	private void saveSession(Session session) throws UnknownSessionException {
@@ -115,15 +98,9 @@ public class RedisSessionDAO extends AbstractSessionDAO {
 	 */
 	@Override
 	public void delete(Session session) {
-		if (this.sessionInMemoryEnabled) {
-			this.removeExpiredSessionInMemory();
-		}
 		if (session == null || session.getId() == null) {
 			LOGGER.error("session or session id is null");
 			return;
-		}
-		if (this.sessionInMemoryEnabled) {
-			this.delSessionFromThreadLocal(session.getId());
 		}
 		try {
 			redisManager.del(keySerializer.serialize(getRedisSessionKey(session.getId())));
@@ -138,9 +115,6 @@ public class RedisSessionDAO extends AbstractSessionDAO {
 	 */
 	@Override
 	public Collection<Session> getActiveSessions() {
-		if (this.sessionInMemoryEnabled) {
-			this.removeExpiredSessionInMemory();
-		}
 		Set<Session> sessions = new HashSet<Session>();
 		try {
 			Set<byte[]> keys = redisManager.keys(keySerializer.serialize(this.keyPrefix + "*"));
@@ -161,9 +135,6 @@ public class RedisSessionDAO extends AbstractSessionDAO {
 
 	@Override
 	protected Serializable doCreate(Session session) {
-		if (this.sessionInMemoryEnabled) {
-			this.removeExpiredSessionInMemory();
-		}
 		if (session == null) {
 			LOGGER.error("session is null");
 			throw new UnknownSessionException("session is null");
@@ -174,54 +145,21 @@ public class RedisSessionDAO extends AbstractSessionDAO {
 		return sessionId;
 	}
 
-	/**
-	 * I change
-	 * @param sessionId
-	 * @return
-	 */
 	@Override
 	protected Session doReadSession(Serializable sessionId) {
-		if (this.sessionInMemoryEnabled) {
-			this.removeExpiredSessionInMemory();
-		}
 		if (sessionId == null) {
 			LOGGER.warn("session id is null");
 			return null;
-		}
-		if (this.sessionInMemoryEnabled) {
-			Session session = getSessionFromThreadLocal(sessionId);
-			if (session != null) {
-				return session;
-			}
 		}
 		Session session = null;
 		try {
 			String sessionRedisKey = getRedisSessionKey(sessionId);
 			LOGGER.debug("read session: " + sessionRedisKey + " from Redis");
 			session = (Session) valueSerializer.deserialize(redisManager.get(keySerializer.serialize(sessionRedisKey)));
-			if (this.sessionInMemoryEnabled) {
-				setSessionToThreadLocal(sessionId, session);
-			}
 		} catch (SerializationException e) {
 			LOGGER.error("read session error. sessionId: " + sessionId);
 		}
 		return session;
-	}
-
-	private void setSessionToThreadLocal(Serializable sessionId, Session session) {
-		this.cacheStrategy.put(sessionId, session);
-	}
-
-	private void delSessionFromThreadLocal(Serializable sessionId) {
-		this.cacheStrategy.remove(sessionId);
-	}
-
-	private void removeExpiredSessionInMemory() {
-		this.cacheStrategy.removeExpired();
-	}
-
-	private Session getSessionFromThreadLocal(Serializable sessionId) {
-		return this.cacheStrategy.get(sessionId);
 	}
 
 	private String getRedisSessionKey(Serializable sessionId) {
@@ -260,12 +198,23 @@ public class RedisSessionDAO extends AbstractSessionDAO {
 		this.valueSerializer = valueSerializer;
 	}
 
+	/**
+	 * @return 0, use RedisWebSessionManager to read sessions once per request
+	 * @deprecated kept so that existing configurations still load
+	 */
+	@Deprecated
 	public long getSessionInMemoryTimeout() {
-		return cacheStrategy.getSessionInMemoryTimeout();
+		return 0;
 	}
 
+	/**
+	 * Ignored, use RedisWebSessionManager to read sessions once per request.
+	 * @param sessionInMemoryTimeout ignored
+	 * @deprecated kept so that existing configurations still load
+	 */
+	@Deprecated
 	public void setSessionInMemoryTimeout(long sessionInMemoryTimeout) {
-		this.cacheStrategy.setSessionInMemoryTimeout(sessionInMemoryTimeout);
+		LOGGER.warn("sessionInMemoryTimeout is ignored: use RedisWebSessionManager to read sessions once per request");
 	}
 
 	public int getExpire() {
@@ -276,19 +225,22 @@ public class RedisSessionDAO extends AbstractSessionDAO {
 		this.expire = expire;
 	}
 
+	/**
+	 * @return false, use RedisWebSessionManager to read sessions once per request
+	 * @deprecated kept so that existing configurations still load
+	 */
+	@Deprecated
 	public boolean getSessionInMemoryEnabled() {
-		return sessionInMemoryEnabled;
+		return false;
 	}
 
+	/**
+	 * Ignored, use RedisWebSessionManager to read sessions once per request.
+	 * @param sessionInMemoryEnabled ignored
+	 * @deprecated kept so that existing configurations still load
+	 */
+	@Deprecated
 	public void setSessionInMemoryEnabled(boolean sessionInMemoryEnabled) {
-		this.sessionInMemoryEnabled = sessionInMemoryEnabled;
-	}
-
-	public CacheStrategy getCacheStrategy() {
-		return cacheStrategy;
-	}
-
-	public void setCacheStrategy(CacheStrategy cacheStrategy) {
-		this.cacheStrategy = cacheStrategy;
+		LOGGER.warn("sessionInMemoryEnabled is ignored: use RedisWebSessionManager to read sessions once per request");
 	}
 }

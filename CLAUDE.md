@@ -5,11 +5,11 @@ shiro-redis: Redis-backed `CacheManager` and `SessionDAO` for Apache Shiro, publ
 - `IRedisManager` implementations, all on Lettuce: `RedisManager`, `RedisSentinelManager` (share `AbstractLettuceRedisManager`), `RedisClusterManager`.
 - Manager class and property names are kept from the old Jedis era so existing shiro.ini files still load (`IniConfigTest`).
 - Keys/values are serialized via `RedisSerializer` (`StringSerializer`, `ObjectSerializer`).
-- `RedisSessionDAO` keeps a short-lived in-memory session cache via `CacheStrategy` (`MapCacheStrategy` default, `CaffeineCacheStrategy` optional).
+- `RedisWebSessionManager` caches sessions in a request attribute so each request reads a session from Redis once; `RedisSessionDAO` itself doesn't cache. It must not reference servlet types (reflection via `ServletRequests`) so one jar serves javax and jakarta shiro-web.
 
 ## Tech Stack
 - Java 17, Maven
-- shiro-core 2.x (provided); Lettuce 7; Caffeine 3 (optional)
+- shiro-core and shiro-web 2.x (provided); Lettuce 7
 - JUnit 6, Hamcrest; jedis-mock as in-memory redis server in unit tests; JaCoCo report in `target/site/jacoco`
 
 ## Commands
