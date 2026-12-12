@@ -9,13 +9,14 @@ shiro-redis: Redis-backed `CacheManager` and `SessionDAO` for Apache Shiro, publ
 
 ## Tech Stack
 - Java 17, Maven
-- shiro-core and shiro-web 2.x (provided); Lettuce 7
+- shiro-core and shiro-web 2.x (provided; built and tested against the jakarta flavor); Lettuce 7
 - JUnit 6, Hamcrest; jedis-mock as in-memory redis server in unit tests; JaCoCo report in `target/site/jacoco`
 
 ## Commands
 - Build + unit tests: `mvn clean install`
 - Integration tests against real deployments (started in `.github/workflows/ci.yml`); each `*IT` is skipped unless its host is given:
   `mvn verify -DskipUTs -Dredis.host=127.0.0.1:6381 -Dsentinel.host=127.0.0.1:26379 -Dcluster.host=127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002`
+- javax flavor of shiro-web (needs `mvn install` first): `.github/scripts/javax-check.sh`
 - Release (Sonatype Central Portal, server id `central`): `mvn deploy -Drelease=true`
 
 ## Conventions

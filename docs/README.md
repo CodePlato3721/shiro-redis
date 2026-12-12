@@ -25,6 +25,23 @@ You use either of the following 2 ways to include `shiro-redis` into your projec
 > Since 4.0.0, shiro-redis uses [Lettuce](https://github.com/redis/lettuce) instead of Jedis, and brings it in automatically.
 > Existing configurations keep working, except `jedisPool` and `jedisPoolConfig` which are removed. Lettuce shares one thread-safe connection, so no pool is needed.
 
+> **Security note:** shiro-redis doesn't bring in Shiro, your project decides its version. Shiro 2.2.1 pulls in
+> `org.bouncycastle:bcprov-jdk18on` 1.84, which has known vulnerabilities
+> ([CVE-2026-8763](https://nvd.nist.gov/vuln/detail/CVE-2026-8763), [CVE-2026-13506](https://nvd.nist.gov/vuln/detail/CVE-2026-13506)).
+> Until a Shiro release upgrades it, pin 1.85 or later in your project:
+>
+> ```xml
+> <dependencyManagement>
+>     <dependencies>
+>         <dependency>
+>             <groupId>org.bouncycastle</groupId>
+>             <artifactId>bcprov-jdk18on</artifactId>
+>             <version>1.85</version>
+>         </dependency>
+>     </dependencies>
+> </dependencyManagement>
+> ```
+
 ## shiro-core/redis client Version Comparison Charts
 
 | shiro-redis       | shiro     | redis client     |
