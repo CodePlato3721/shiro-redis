@@ -16,14 +16,15 @@ You use either of the following 2 ways to include `shiro-redis` into your projec
 <dependency>
     <groupId>org.crazycake</groupId>
     <artifactId>shiro-redis</artifactId>
-    <version>4.0.0</version>
+    <version>5.0.0</version>
 </dependency>
 ```
 
 > **Note:**\
-> 4.0.0 requires Java 17+ and shiro 2.x. If you are on Java 8 or shiro 1.x, please use 3.3.1.\
-> Since 4.0.0, shiro-redis uses [Lettuce](https://github.com/redis/lettuce) instead of Jedis, and brings it in automatically.
-> Existing configurations keep working, except `jedisPool` and `jedisPoolConfig` which are removed. Lettuce shares one thread-safe connection, so no pool is needed.
+> 5.0.0 requires Java 17+ and shiro 2.x. If you are on Java 8 or shiro 1.x, please use 3.3.1.\
+> Since 5.0.0, shiro-redis uses [Lettuce](https://github.com/redis/lettuce) instead of Jedis, and brings it in automatically.
+> Existing configurations keep working, except `jedisPool` and `jedisPoolConfig` which are removed. Lettuce shares one thread-safe connection, so no pool is needed.\
+> There is no 4.0.0 release. Artifacts named shiro-redis 4.0.0 under other groupIds come from forks, not from this project.
 
 > **Security note:** shiro-redis doesn't bring in Shiro, your project decides its version. Shiro 2.2.1 pulls in
 > `org.bouncycastle:bcprov-jdk18on` 1.84, which has known vulnerabilities
@@ -49,7 +50,7 @@ You use either of the following 2 ways to include `shiro-redis` into your projec
 | 3.2.3             | 1.3.2     | jedis 2.9.0      |
 | 3.3.0 (java11)    | 1.6.0     | jedis 3.3.0      |
 | 3.3.1 (java8)     | 1.6.0     | jedis 3.3.0      |
-| 4.0.0 (java17)    | 2.2.1     | lettuce 7.9.0    |
+| 5.0.0 (java17)    | 2.2.1     | lettuce 7.9.0    |
 
 # Before use
 Here is the first thing you need to know. Shiro-redis needs an id field to identify your authorization object in Redis. So please make sure your principal class has a field which you can get unique id of this object. Please setting this id field name by `cacheManager.principalIdFieldName = <your id field name of principal object>`
@@ -347,8 +348,8 @@ Here are all the available options you can use in `shiro-redis` configuration fi
 | redisManager       |                      | RedisManager which you just configured above (Required) |
 | expire             | `-2`                 | Redis cache key/value expire time. The expire time is in second.<br>Special values:<br>`-1`: no expire<br>`-2`: the same timeout with session<br>Default value: `-2`<br>**Note**: Make sure expire time is longer than session timeout. |
 | keyPrefix          | `shiro:session:`     | Custom your redis key prefix for session management<br>**Note**: Remember to add colon at the end of prefix. |
-| sessionInMemoryTimeout |                  | **Deprecated, ignored since 4.0.0.** Use `RedisWebSessionManager` instead, see below |
-| sessionInMemoryEnabled |                  | **Deprecated, ignored since 4.0.0.** Use `RedisWebSessionManager` instead, see below |
+| sessionInMemoryTimeout |                  | **Deprecated, ignored since 5.0.0.** Use `RedisWebSessionManager` instead, see below |
+| sessionInMemoryEnabled |                  | **Deprecated, ignored since 5.0.0.** Use `RedisWebSessionManager` instead, see below |
 | keySerializer        | `org.crazycake.shiro.serializer.StringSerializer` | The key serializer of cache manager<br>You can change the implement of key serializer or the encoding of StringSerializer.<br>Supported encodings refer to [Supported Encodings](https://docs.oracle.com/javase/8/docs/technotes/guides/intl/encoding.doc.html). Such as `UTF-8`, `UTF-16`, `UTF-32`, `ISO-8859-1`, `GBK`, `Big5`, etc<br>For more detail, check [Serializer](#serializer) |
 | valueSerializer      | `org.crazycake.shiro.serializer.ObjectSerializer` | The value serializer of cache manager<br>You can change the implement of value serializer<br>For more detail, check [Serializer](#serializer) |
 
@@ -360,7 +361,7 @@ Shiro reads the session from the `SessionDAO` every time a `Session` method is c
 
 Use it in place of `DefaultWebSessionManager`, as in the examples above. It works with both the `javax` and the `jakarta` flavor of `shiro-web`.
 
-> **Note:** before 4.0.0 `RedisSessionDAO` kept sessions in a `ThreadLocal` for `sessionInMemoryTimeout` milliseconds. That could hand a request a stale session changed by another instance, so it's removed and the two options are ignored.
+> **Note:** before 5.0.0 `RedisSessionDAO` kept sessions in a `ThreadLocal` for `sessionInMemoryTimeout` milliseconds. That could hand a request a stale session changed by another instance, so it's removed and the two options are ignored.
 
 ### CacheManager
 
@@ -466,8 +467,8 @@ Here are all available options you can use in Spring-boot starter configuration
 | shiro-redis.redis-manager.count                     | `100`                |  Scan count. Shiro-redis use Scan to get keys, so you can define the number of elements returned at every iteration. |
 | shiro-redis.session-dao.expire                     | `-2`                 | Redis cache key/value expire time. The expire time is in second.<br>Special values:<br>`-1`: no expire<br>`-2`: the same timeout with session<br>Default value: `-2`<br>**Note**: Make sure expire time is longer than session timeout. |
 | shiro-redis.session-dao.key-prefix                 | `shiro:session:`     | Custom your redis key prefix for session management<br>**Note**: Remember to add colon at the end of prefix. |
-| shiro-redis.session-dao.session-in-memory-timeout  |                      | **Deprecated, ignored since shiro-redis 4.0.0** |
-| shiro-redis.session-dao.session-in-memory-enabled  |                      | **Deprecated, ignored since shiro-redis 4.0.0** |
+| shiro-redis.session-dao.session-in-memory-timeout  |                      | **Deprecated, ignored since shiro-redis 5.0.0** |
+| shiro-redis.session-dao.session-in-memory-enabled  |                      | **Deprecated, ignored since shiro-redis 5.0.0** |
 | shiro-redis.cache-manager.principal-id-field-name  | `id`                 | Principal id field name. The field which you can get unique id to identify this principal.<br>For example, if you use UserInfo as Principal class, the id field maybe `id`, `userId`, `email`, etc.<br>Remember to add getter to this id field. For example, `getId()`, `getUserId(`), `getEmail()`, etc.<br>Default value is `id`, that means your principal object must has a method called `getId()` |
 | shiro-redis.cache-manager.expire                   | `1800`               | Redis cache key/value expire time. <br>The expire time is in second. |
 | shiro-redis.cache-manager.key-prefix               | `shiro:cache:`       | Custom your redis key prefix for cache management<br>**Note**: Remember to add colon at the end of prefix. |
