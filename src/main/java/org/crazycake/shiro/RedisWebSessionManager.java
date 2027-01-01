@@ -17,8 +17,6 @@ import java.util.Map;
  * reads it several times, and a request typically does it over a dozen times. This keeps the sessions read or
  * created during a request in an attribute of that request, so they're gone when the request ends.
  * Writes still go to Redis right away.
- * <p>
- * Works with both the javax and the jakarta flavor of shiro-web.
  */
 public class RedisWebSessionManager extends DefaultWebSessionManager {
 
