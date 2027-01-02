@@ -17,17 +17,13 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import jakarta.servlet.http.Cookie;
-import java.io.IOException;
-import java.io.InputStream;
 import java.io.Serializable;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -138,25 +134,6 @@ public class RedisWebSessionManagerTest {
             assertThat(newSession.getId(), is(not(sessionId)));
         });
         assertThat(redis.exists("shiro:session:" + sessionId), is(0L));
-    }
-
-    /**
-     * javax and jakarta shiro-web share class names but not servlet types, so referencing any servlet type
-     * would tie these classes to one of them.
-     */
-    @Test
-    public void doesNotReferenceServletTypes() throws IOException {
-        for (Class<?> type : new Class<?>[] {RedisWebSessionManager.class, org.crazycake.shiro.common.ServletRequests.class}) {
-            String classFile = readClassFile(type);
-            assertThat(type.getName(), classFile, not(containsString("javax/servlet")));
-            assertThat(type.getName(), classFile, not(containsString("jakarta/servlet")));
-        }
-    }
-
-    private static String readClassFile(Class<?> type) throws IOException {
-        try (InputStream in = type.getResourceAsStream(type.getSimpleName() + ".class")) {
-            return new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
-        }
     }
 
     private class Instance {

@@ -16,32 +16,15 @@ You use either of the following 2 ways to include `shiro-redis` into your projec
 <dependency>
     <groupId>org.crazycake</groupId>
     <artifactId>shiro-redis</artifactId>
-    <version>5.0.0</version>
+    <version>6.0.0</version>
 </dependency>
 ```
 
 > **Note:**\
-> 5.0.0 requires Java 17+ and shiro 2.x. If you are on Java 8 or shiro 1.x, please use 3.3.1.\
+> 6.x requires Java 17+ and shiro 3.x. If you are on shiro 2.x, please use 5.x, which is maintained on the [5.x branch](https://github.com/alexxiyang/shiro-redis/tree/5.x). If you are on Java 8 or shiro 1.x, please use 3.3.1.\
 > Since 5.0.0, shiro-redis uses [Lettuce](https://github.com/redis/lettuce) instead of Jedis, and brings it in automatically.
 > Existing configurations keep working, except `jedisPool` and `jedisPoolConfig` which are removed. Lettuce shares one thread-safe connection, so no pool is needed.\
 > There is no 4.0.0 release. Artifacts named shiro-redis 4.0.0 under other groupIds come from forks, not from this project.
-
-> **Security note:** shiro-redis doesn't bring in Shiro, your project decides its version. Shiro 2.2.1 pulls in
-> `org.bouncycastle:bcprov-jdk18on` 1.84, which has known vulnerabilities
-> ([CVE-2026-8763](https://nvd.nist.gov/vuln/detail/CVE-2026-8763), [CVE-2026-13506](https://nvd.nist.gov/vuln/detail/CVE-2026-13506)).
-> Until a Shiro release upgrades it, pin 1.85 or later in your project:
->
-> ```xml
-> <dependencyManagement>
->     <dependencies>
->         <dependency>
->             <groupId>org.bouncycastle</groupId>
->             <artifactId>bcprov-jdk18on</artifactId>
->             <version>1.85</version>
->         </dependency>
->     </dependencies>
-> </dependencyManagement>
-> ```
 
 ## shiro-core/redis client Version Comparison Charts
 
@@ -51,6 +34,7 @@ You use either of the following 2 ways to include `shiro-redis` into your projec
 | 3.3.0 (java11)    | 1.6.0     | jedis 3.3.0      |
 | 3.3.1 (java8)     | 1.6.0     | jedis 3.3.0      |
 | 5.0.0 (java17)    | 2.2.1     | lettuce 7.9.0    |
+| 6.0.0 (java17)    | 3.0.2     | lettuce 7.9.0    |
 
 # Before use
 Here is the first thing you need to know. Shiro-redis needs an id field to identify your authorization object in Redis. So please make sure your principal class has a field which you can get unique id of this object. Please setting this id field name by `cacheManager.principalIdFieldName = <your id field name of principal object>`
@@ -359,7 +343,7 @@ Shiro reads the session from the `SessionDAO` every time a `Session` method is c
 
 `org.crazycake.shiro.RedisWebSessionManager` is a `DefaultWebSessionManager` that keeps the sessions read during a request in that request, so each request reads a session from Redis once. Nothing is kept after the request ends, and writes still go to Redis immediately, so other instances see them right away.
 
-Use it in place of `DefaultWebSessionManager`, as in the examples above. It works with both the `javax` and the `jakarta` flavor of `shiro-web`.
+Use it in place of `DefaultWebSessionManager`, as in the examples above.
 
 > **Note:** before 5.0.0 `RedisSessionDAO` kept sessions in a `ThreadLocal` for `sessionInMemoryTimeout` milliseconds. That could hand a request a stale session changed by another instance, so it's removed and the two options are ignored.
 

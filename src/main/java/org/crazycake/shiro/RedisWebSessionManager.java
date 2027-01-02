@@ -4,8 +4,9 @@ import org.apache.shiro.session.Session;
 import org.apache.shiro.session.mgt.SessionContext;
 import org.apache.shiro.session.mgt.SessionKey;
 import org.apache.shiro.web.session.mgt.DefaultWebSessionManager;
-import org.crazycake.shiro.common.ServletRequests;
+import org.apache.shiro.web.util.WebUtils;
 
+import jakarta.servlet.ServletRequest;
 import java.io.Serializable;
 import java.util.HashMap;
 import java.util.Map;
@@ -17,8 +18,6 @@ import java.util.Map;
  * reads it several times, and a request typically does it over a dozen times. This keeps the sessions read or
  * created during a request in an attribute of that request, so they're gone when the request ends.
  * Writes still go to Redis right away.
- * <p>
- * Works with both the javax and the jakarta flavor of shiro-web.
  */
 public class RedisWebSessionManager extends DefaultWebSessionManager {
 
@@ -26,7 +25,7 @@ public class RedisWebSessionManager extends DefaultWebSessionManager {
 
     @Override
     protected Session retrieveSession(SessionKey sessionKey) {
-        Object request = ServletRequests.getServletRequest(sessionKey);
+        ServletRequest request = WebUtils.getRequest(sessionKey);
         Serializable sessionId = getSessionId(sessionKey);
         if (request == null || sessionId == null) {
             return super.retrieveSession(sessionKey);
@@ -43,7 +42,7 @@ public class RedisWebSessionManager extends DefaultWebSessionManager {
     @Override
     protected void onStart(Session session, SessionContext context) {
         super.onStart(session, context);
-        Object request = ServletRequests.getServletRequest(context);
+        ServletRequest request = WebUtils.getRequest(context);
         if (request != null) {
             sessionsInRequest(request).put(session.getId(), session);
         }
@@ -52,18 +51,18 @@ public class RedisWebSessionManager extends DefaultWebSessionManager {
     @Override
     protected void onStop(Session session, SessionKey key) {
         super.onStop(session, key);
-        Object request = ServletRequests.getServletRequest(key);
+        ServletRequest request = WebUtils.getRequest(key);
         if (request != null) {
             sessionsInRequest(request).remove(session.getId());
         }
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<Serializable, Session> sessionsInRequest(Object request) {
-        Map<Serializable, Session> sessions = (Map<Serializable, Session>) ServletRequests.getAttribute(request, SESSIONS_IN_REQUEST);
+    private static Map<Serializable, Session> sessionsInRequest(ServletRequest request) {
+        Map<Serializable, Session> sessions = (Map<Serializable, Session>) request.getAttribute(SESSIONS_IN_REQUEST);
         if (sessions == null) {
             sessions = new HashMap<>();
-            ServletRequests.setAttribute(request, SESSIONS_IN_REQUEST, sessions);
+            request.setAttribute(SESSIONS_IN_REQUEST, sessions);
         }
         return sessions;
     }
